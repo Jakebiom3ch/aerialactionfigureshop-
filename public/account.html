@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Account - AerialActionFigureShop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main class="page-wrap">
+  <div class="container">
+    <h1>My Account</h1>
+    <div id="profile-info" class="section-card"></div>
+
+    <div class="section-card">
+      <h2>Account Settings</h2>
+      <p style="font-size:0.85rem;color:var(--color-gray-light);">Change your email and/or password. Your current password is required to confirm any change.</p>
+      <form id="account-form">
+        <label>New Email (optional)</label>
+        <input type="email" id="acct-email">
+        <label>New Password (optional, min 6 characters)</label>
+        <input type="password" id="acct-new-password">
+        <label>Current Password (required)</label>
+        <input type="password" id="acct-current-password" required>
+        <div style="margin-top:14px;"><button class="btn" type="submit">Save Account Changes</button></div>
+        <div id="account-error"></div>
+        <div id="account-success"></div>
+      </form>
+    </div>
+
+    <div class="section-card">
+      <h2>Addresses</h2>
+      <div id="address-list"></div>
+      <h3>Add Address</h3>
+      <form id="address-form">
+        <label>Full Name</label>
+        <input type="text" id="addr-full_name" required>
+        <label>Address Line 1</label>
+        <input type="text" id="addr-line1" required>
+        <label>Address Line 2</label>
+        <input type="text" id="addr-line2">
+        <div class="inline-row">
+          <div style="flex:1;"><label>City</label><input type="text" id="addr-city" required></div>
+          <div style="flex:1;"><label>State</label><input type="text" id="addr-state" required></div>
+        </div>
+        <div class="inline-row">
+          <div style="flex:1;"><label>Zip</label><input type="text" id="addr-zip" required></div>
+          <div style="flex:1;"><label>Country</label><input type="text" id="addr-country" required value="USA"></div>
+        </div>
+        <label>Phone</label>
+        <input type="tel" id="addr-phone">
+        <label class="inline-row" style="font-weight:400;"><input type="checkbox" id="addr-default" style="width:auto;"> Set as default</label>
+        <div style="margin-top:14px;"><button class="btn" type="submit">Add Address</button></div>
+        <div id="address-error"></div>
+      </form>
+    </div>
+
+    <div class="section-card">
+      <h2>Payment Methods</h2>
+      <p style="font-size:0.85rem;color:var(--color-gray-light);">These are just your own saved handles for your records — not used to charge you automatically.</p>
+      <div id="payment-list"></div>
+      <h3>Add Payment Method</h3>
+      <form id="payment-form">
+        <label>Type</label>
+        <div class="inline-row">
+          <label style="font-weight:400;"><input type="radio" name="pm-type" value="cashapp" checked style="width:auto;"> CashApp</label>
+          <label style="font-weight:400;"><input type="radio" name="pm-type" value="paypal" style="width:auto;"> PayPal</label>
+          <label style="font-weight:400;"><input type="radio" name="pm-type" value="zelle" style="width:auto;"> Zelle</label>
+        </div>
+        <label>Handle (e.g. $yourcashtag, paypal.me/you, or your Zelle phone/email)</label>
+        <input type="text" id="pm-handle" required>
+        <label class="inline-row" style="font-weight:400;"><input type="checkbox" id="pm-default" style="width:auto;"> Set as default</label>
+        <div style="margin-top:14px;"><button class="btn" type="submit">Add Payment Method</button></div>
+        <div id="payment-error"></div>
+      </form>
+    </div>
+
+    <div class="section-card">
+      <h2>My Orders</h2>
+      <div id="orders-list"></div>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer" id="site-footer"></footer>
+
+<script src="/js/api.js"></script>
+<script>
+let currentUser = null;
+
+async function loadAddresses() {
+  const { addresses } = await api.get('/api/addresses');
+  const el = document.getElementById('address-list');
+  if (addresses.length === 0) {
+    el.innerHTML = '<p>No addresses saved yet.</p>';
+    return;
+  }
+  el.innerHTML = addresses.map(a => `
+    <div class="item-row">
+      <div>
+        <strong>${escapeHtml(a.full_name)}</strong> ${a.is_default ? '<span class="badge-tag">Default</span>' : ''}<br>
+        ${escapeHtml(a.line1)}${a.line2 ? ', ' + escapeHtml(a.line2) : ''}<br>
+        ${escapeHtml(a.city)}, ${escapeHtml(a.state)} ${escapeHtml(a.zip)}, ${escapeHtml(a.country)}<br>
+        ${a.phone ? escapeHtml(a.phone) : ''}
+      </div>
+      <button class="small-btn" data-id="${a.id}" data-action="delete-address">Delete</button>
+    </div>
+  `).join('');
+
+  el.querySelectorAll('[data-action="delete-address"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      await api.delete(`/api/addresses/${btn.dataset.id}`);
+      loadAddresses();
+    });
+  });
+}
+
+async function loadPaymentMethods() {
+  const { payment_methods } = await api.get('/api/payment-methods');
+  const el = document.getElementById('payment-list');
+  if (payment_methods.length === 0) {
+    el.innerHTML = '<p>No payment methods saved yet.</p>';
+    return;
+  }
+  el.innerHTML = payment_methods.map(p => `
+    <div class="item-row">
+      <div>
+        <span class="badge-tag">${escapeHtml(p.type)}</span> ${escapeHtml(p.handle)} ${p.is_default ? '<span class="badge-tag">Default</span>' : ''}
+      </div>
+      <button class="small-btn" data-id="${p.id}" data-action="delete-pm">Delete</button>
+    </div>
+  `).join('');
+
+  el.querySelectorAll('[data-action="delete-pm"]').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      await api.delete(`/api/payment-methods/${btn.dataset.id}`);
+      loadPaymentMethods();
+    });
+  });
+}
+
+async function loadOrders() {
+  const { orders } = await api.get('/api/orders/mine');
+  const el = document.getElementById('orders-list');
+  if (orders.length === 0) {
+    el.innerHTML = '<p>No orders yet.</p>';
+    return;
+  }
+  el.innerHTML = orders.map(o => `
+    <div class="item-row">
+      <div>
+        <strong>${escapeHtml(o.listing_title)}</strong> &times; ${o.quantity}<br>
+        Order #${o.id} &middot; ${formatPrice(o.total_cents)} &middot; ${new Date(o.created_at).toLocaleDateString()}
+      </div>
+      <span class="status-badge status-${o.status}">${o.status.replace('_',' ')}</span>
+    </div>
+  `).join('');
+}
+
+document.getElementById('address-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('address-error');
+  errorEl.innerHTML = '';
+  try {
+    await api.post('/api/addresses', {
+      full_name: document.getElementById('addr-full_name').value.trim(),
+      line1: document.getElementById('addr-line1').value.trim(),
+      line2: document.getElementById('addr-line2').value.trim(),
+      city: document.getElementById('addr-city').value.trim(),
+      state: document.getElementById('addr-state').value.trim(),
+      zip: document.getElementById('addr-zip').value.trim(),
+      country: document.getElementById('addr-country').value.trim(),
+      phone: document.getElementById('addr-phone').value.trim(),
+      is_default: document.getElementById('addr-default').checked,
+    });
+    e.target.reset();
+    loadAddresses();
+  } catch (err) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
+});
+
+document.getElementById('payment-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('payment-error');
+  errorEl.innerHTML = '';
+  const type = document.querySelector('input[name="pm-type"]:checked').value;
+  try {
+    await api.post('/api/payment-methods', {
+      type,
+      handle: document.getElementById('pm-handle').value.trim(),
+      is_default: document.getElementById('pm-default').checked,
+    });
+    e.target.reset();
+    loadPaymentMethods();
+  } catch (err) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
+});
+
+(async function init() {
+  const header = await renderHeader();
+  currentUser = header.user;
+  await renderFooter();
+
+  if (!currentUser) {
+    window.location.href = '/login.html?redirect=/account.html';
+    return;
+  }
+
+  document.getElementById('profile-info').innerHTML = `
+    <h2>Profile</h2>
+    <p><strong>Username:</strong> ${escapeHtml(currentUser.username)}</p>
+    <p><strong>Email:</strong> ${escapeHtml(currentUser.email)}</p>
+    <p><strong>Account Type:</strong> ${currentUser.is_seller ? 'Seller' : 'Customer'}</p>
+  `;
+
+  await Promise.all([loadAddresses(), loadPaymentMethods(), loadOrders()]);
+})();
+
+document.getElementById('account-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('account-error');
+  const successEl = document.getElementById('account-success');
+  errorEl.innerHTML = '';
+  successEl.innerHTML = '';
+
+  const email = document.getElementById('acct-email').value.trim();
+  const newPassword = document.getElementById('acct-new-password').value;
+  const currentPassword = document.getElementById('acct-current-password').value;
+
+  const payload = { current_password: currentPassword };
+  if (email) payload.email = email;
+  if (newPassword) payload.new_password = newPassword;
+
+  if (!email && !newPassword) {
+    errorEl.innerHTML = '<div class="error-msg">Enter a new email and/or new password.</div>';
+    return;
+  }
+
+  try {
+    const { user } = await api.patch('/api/auth/me', payload);
+    currentUser = user;
+    successEl.innerHTML = '<div class="success-msg">Account updated.</div>';
+    document.getElementById('acct-email').value = '';
+    document.getElementById('acct-new-password').value = '';
+    document.getElementById('acct-current-password').value = '';
+    document.getElementById('profile-info').innerHTML = `
+      <h2>Profile</h2>
+      <p><strong>Username:</strong> ${escapeHtml(user.username)}</p>
+      <p><strong>Email:</strong> ${escapeHtml(user.email)}</p>
+      <p><strong>Account Type:</strong> ${user.is_seller ? 'Seller' : 'Customer'}</p>
+    `;
+  } catch (err) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
+});
+</script>
+</body>
+</html>

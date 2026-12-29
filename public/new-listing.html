@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>New Listing - AerialActionFigureShop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main class="page-wrap">
+  <div class="container">
+    <div class="form-card wide">
+      <h2>Create New Listing</h2>
+      <form id="listing-form">
+        <label>Image (jpeg/png/webp, max 5MB)</label>
+        <input type="file" id="image" accept="image/jpeg,image/png,image/webp" required>
+
+        <label>Title</label>
+        <input type="text" id="title" required>
+
+        <label>Wrestler Name</label>
+        <input type="text" id="wrestler_name" required>
+
+        <label>Description</label>
+        <textarea id="description"></textarea>
+
+        <div class="inline-row">
+          <div style="flex:1;"><label>Price (USD)</label><input type="number" id="price" min="0.01" step="0.01" required></div>
+          <div style="flex:1;"><label>Quantity</label><input type="number" id="quantity" min="0" step="1" required></div>
+        </div>
+
+        <label>Also listed on (optional)</label>
+        <div class="inline-row">
+          <div style="flex:1;">
+            <select id="external_platform">
+              <option value="">None</option>
+              <option value="ebay">eBay</option>
+              <option value="mercari">Mercari</option>
+              <option value="whatnot">Whatnot</option>
+            </select>
+          </div>
+          <div style="flex:2;">
+            <input type="url" id="external_listing_url" placeholder="https://www.ebay.com/itm/...">
+          </div>
+        </div>
+
+        <div style="margin-top:18px;"><button class="btn" type="submit">Create Listing</button></div>
+        <div id="form-error"></div>
+        <div id="form-success"></div>
+      </form>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer" id="site-footer"></footer>
+
+<script src="/js/api.js"></script>
+<script>
+(async function init() {
+  const header = await renderHeader();
+  await renderFooter();
+
+  if (!header.user) {
+    window.location.href = '/login.html?redirect=/new-listing.html';
+    return;
+  }
+  if (!header.user.is_seller) {
+    window.location.href = '/index.html';
+    return;
+  }
+})();
+
+document.getElementById('listing-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('form-error');
+  const successEl = document.getElementById('form-success');
+  errorEl.innerHTML = '';
+  successEl.innerHTML = '';
+
+  const priceDollars = parseFloat(document.getElementById('price').value);
+  const priceCents = Math.round(priceDollars * 100);
+  const imageFile = document.getElementById('image').files[0];
+
+  const formData = new FormData();
+  formData.append('title', document.getElementById('title').value.trim());
+  formData.append('wrestler_name', document.getElementById('wrestler_name').value.trim());
+  formData.append('description', document.getElementById('description').value.trim());
+  formData.append('price_cents', priceCents);
+  formData.append('quantity', document.getElementById('quantity').value);
+  const extPlatform = document.getElementById('external_platform').value;
+  const extUrl = document.getElementById('external_listing_url').value.trim();
+  if (extPlatform) formData.append('external_platform', extPlatform);
+  if (extUrl) formData.append('external_listing_url', extUrl);
+  if (imageFile) formData.append('image', imageFile);
+
+  try {
+    const result = await api.post('/api/listings', formData);
+    successEl.innerHTML = `<div class="success-msg">Listing created! <a href="/listing.html?id=${result.listing.id}">View it</a></div>`;
+    e.target.reset();
+  } catch (err) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Store Settings - AerialActionFigureShop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main class="page-wrap">
+  <div class="container">
+    <h1>Store Settings</h1>
+
+    <div class="form-card wide">
+      <h2>Branding &amp; Links</h2>
+      <form id="settings-form">
+        <label>Store Name</label>
+        <input type="text" id="store_name" required>
+
+        <label>Whatnot URL</label>
+        <input type="url" id="whatnot_url" placeholder="https://whatnot.com/...">
+
+        <label>Instagram URL</label>
+        <input type="url" id="instagram_url" placeholder="https://instagram.com/...">
+
+        <label>Other URL</label>
+        <input type="url" id="other_url" placeholder="https://...">
+
+        <label>CashApp Tag</label>
+        <input type="text" id="seller_cashapp_tag" placeholder="$yourcashtag">
+
+        <label>PayPal.me Link</label>
+        <input type="url" id="seller_paypal_link" placeholder="https://paypal.me/yourname">
+
+        <label>Zelle Handle (phone/email)</label>
+        <input type="text" id="seller_zelle_handle" placeholder="you@example.com or (555) 555-5555">
+
+        <div style="margin-top:18px;"><button class="btn" type="submit">Save Settings</button></div>
+        <div id="settings-error"></div>
+        <div id="settings-success"></div>
+      </form>
+    </div>
+
+    <div class="form-card wide">
+      <h2>Hero Image</h2>
+      <div id="hero-preview"></div>
+      <form id="hero-form">
+        <label>Upload new hero image (jpeg/png/webp, max 5MB)</label>
+        <input type="file" id="hero-image" accept="image/jpeg,image/png,image/webp" required>
+        <div style="margin-top:14px;"><button class="btn" type="submit">Upload</button></div>
+        <div id="hero-error"></div>
+      </form>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer" id="site-footer"></footer>
+
+<script src="/js/api.js"></script>
+<script>
+async function loadSettings() {
+  const { settings } = await api.get('/api/settings');
+  document.getElementById('store_name').value = settings.store_name || '';
+  document.getElementById('whatnot_url').value = settings.whatnot_url || '';
+  document.getElementById('instagram_url').value = settings.instagram_url || '';
+  document.getElementById('other_url').value = settings.other_url || '';
+  document.getElementById('seller_cashapp_tag').value = settings.seller_cashapp_tag || '';
+  document.getElementById('seller_paypal_link').value = settings.seller_paypal_link || '';
+  document.getElementById('seller_zelle_handle').value = settings.seller_zelle_handle || '';
+
+  const preview = document.getElementById('hero-preview');
+  preview.innerHTML = settings.hero_image_url
+    ? `<img src="${escapeHtml(settings.hero_image_url)}" style="max-width:300px;border:2px solid var(--color-dark);border-radius:8px;">`
+    : '<p>No hero image set. Using default pattern background.</p>';
+}
+
+document.getElementById('settings-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('settings-error');
+  const successEl = document.getElementById('settings-success');
+  errorEl.innerHTML = '';
+  successEl.innerHTML = '';
+
+  try {
+    await api.patch('/api/settings', {
+      store_name: document.getElementById('store_name').value.trim(),
+      whatnot_url: document.getElementById('whatnot_url').value.trim(),
+      instagram_url: document.getElementById('instagram_url').value.trim(),
+      other_url: document.getElementById('other_url').value.trim(),
+      seller_cashapp_tag: document.getElementById('seller_cashapp_tag').value.trim(),
+      seller_paypal_link: document.getElementById('seller_paypal_link').value.trim(),
+      seller_zelle_handle: document.getElementById('seller_zelle_handle').value.trim(),
+    });
+    successEl.innerHTML = '<div class="success-msg">Settings saved.</div>';
+  } catch (err) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
+});
+
+document.getElementById('hero-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('hero-error');
+  errorEl.innerHTML = '';
+
+  const file = document.getElementById('hero-image').files[0];
+  if (!file) return;
+
+  const formData = new FormData();
+  formData.append('image', file);
+
+  try {
+    await api.post('/api/settings/hero-image', formData);
+    await loadSettings();
+  } catch (err) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
+});
+
+(async function init() {
+  const header = await renderHeader();
+  await renderFooter();
+
+  if (!header.user) {
+    window.location.href = '/login.html?redirect=/settings.html';
+    return;
+  }
+  if (!header.user.is_seller) {
+    window.location.href = '/index.html';
+    return;
+  }
+
+  await loadSettings();
+})();
+</script>
+</body>
+</html>

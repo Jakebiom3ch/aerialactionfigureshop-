@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Listing - AerialActionFigureShop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main class="page-wrap">
+  <div class="container">
+    <div id="listing-content" class="detail-grid"></div>
+    <div id="purchase-panel"></div>
+  </div>
+</main>
+
+<footer class="site-footer" id="site-footer"></footer>
+
+<script src="/js/api.js"></script>
+<script>
+const params = new URLSearchParams(window.location.search);
+const listingId = params.get('id');
+
+let currentUser = null;
+let listing = null;
+
+const PLATFORM_LABELS = { ebay: 'eBay', mercari: 'Mercari', whatnot: 'Whatnot' };
+
+function renderListing() {
+  const soldRibbon = listing.sold ? `<div class="sold-ribbon"><span>SOLD OUT</span></div>` : '';
+  const img = listing.image_url
+    ? `<img src="${escapeHtml(listing.image_url)}" alt="${escapeHtml(listing.title)}">`
+    : `<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;color:#999;font-family:'Bebas Neue',sans-serif;">No Image</div>`;
+
+  const externalLink = listing.external_platform && listing.external_listing_url
+    ? `<p><a class="btn btn-outline" href="${escapeHtml(listing.external_listing_url)}" target="_blank" rel="noopener">Also listed on ${escapeHtml(PLATFORM_LABELS[listing.external_platform] || listing.external_platform)}</a></p>`
+    : '';
+
+  document.getElementById('listing-content').innerHTML = `
+    <div class="detail-image-wrap">
+      ${img}
+      ${soldRibbon}
+    </div>
+    <div>
+      <span class="wrestler-badge">${escapeHtml(listing.wrestler_name)}</span>
+      <h1>${escapeHtml(listing.title)}</h1>
+      <p style="font-size:1.6rem;font-family:'Bebas Neue',sans-serif;color:var(--color-primary);">${formatPrice(listing.price_cents)}</p>
+      <p>${escapeHtml(listing.description || '')}</p>
+      <p><strong>${listing.sold ? 'Out of stock' : listing.quantity + ' in stock'}</strong></p>
+      <p class="seller">Sold by ${escapeHtml(listing.seller_username)}</p>
+      ${externalLink}
+      <div id="purchase-controls"></div>
+    </div>
+  `;
+}
+
+function renderPurchaseControls() {
+  const el = document.getElementById('purchase-controls');
+  if (listing.sold) {
+    el.innerHTML = `<button class="btn disabled" disabled>Sold Out</button>`;
+    return;
+  }
+
+  el.innerHTML = `
+    <div class="qty-stepper" style="margin:14px 0;">
+      <label style="margin:0;">Qty:</label>
+      <input type="number" id="qty-input" min="1" max="${listing.quantity}" value="1">
+    </div>
+    <button class="btn" id="buy-btn">Buy Now</button>
+    <div id="buy-error"></div>
+  `;
+
+  document.getElementById('buy-btn').addEventListener('click', onBuyClick);
+}
+
+async function onBuyClick() {
+  const errorEl = document.getElementById('buy-error');
+  errorEl.innerHTML = '';
+
+  if (!currentUser) {
+    window.location.href = `/login.html?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+    return;
+  }
+
+  const qty = parseInt(document.getElementById('qty-input').value, 10);
+  if (!Number.isFinite(qty) || qty < 1 || qty > listing.quantity) {
+    errorEl.innerHTML = `<div class="error-msg">Enter a valid quantity (1-${listing.quantity}).</div>`;
+    return;
+  }
+
+  let addresses, paymentMethods;
+  try {
+    const [a, p] = await Promise.all([api.get('/api/addresses'), api.get('/api/payment-methods')]);
+    addresses = a.addresses;
+    paymentMethods = p.payment_methods;
+  } catch (e) {
+    errorEl.innerHTML = `<div class="error-msg">Could not load your account info.</div>`;
+    return;
+  }
+
+  if (addresses.length === 0) {
+    errorEl.innerHTML = `<div class="error-msg">You need a saved address first. <a href="/account.html">Add one here</a>.</div>`;
+    return;
+  }
+  if (paymentMethods.length === 0) {
+    errorEl.innerHTML = `<div class="error-msg">You need a saved payment method (CashApp/PayPal/Zelle handle) first. <a href="/account.html">Add one here</a>.</div>`;
+    return;
+  }
+
+  const addressId = (addresses.find(a => a.is_default) || addresses[0]).id;
+  const paymentMethodId = (paymentMethods.find(p => p.is_default) || paymentMethods[0]).id;
+
+  try {
+    const result = await api.post(`/api/listings/${listing.id}/purchase`, {
+      quantity: qty,
+      address_id: addressId,
+      payment_method_id: paymentMethodId,
+    });
+    renderConfirmation(result);
+  } catch (e) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(e.message)}</div>`;
+  }
+}
+
+function renderConfirmation(result) {
+  const { order, seller_cashapp_tag, seller_paypal_link, seller_zelle_handle } = result;
+
+  let paymentInstructions = '';
+  if (seller_cashapp_tag) {
+    paymentInstructions += `<p><strong>CashApp:</strong> ${escapeHtml(seller_cashapp_tag)}</p>`;
+  }
+  if (seller_paypal_link) {
+    paymentInstructions += `<p><strong>PayPal:</strong> <a href="${escapeHtml(seller_paypal_link)}" target="_blank" rel="noopener">${escapeHtml(seller_paypal_link)}</a></p>`;
+  }
+  if (seller_zelle_handle) {
+    paymentInstructions += `<p><strong>Zelle:</strong> ${escapeHtml(seller_zelle_handle)}</p>`;
+  }
+  if (!seller_cashapp_tag && !seller_paypal_link && !seller_zelle_handle) {
+    paymentInstructions = `<p>The seller has not configured payment handles yet. Please contact them directly.</p>`;
+  }
+
+  document.getElementById('purchase-panel').innerHTML = `
+    <div class="form-card wide">
+      <h2>Order #${order.id} Placed!</h2>
+      <p>Total due: <strong>${formatPrice(order.total_cents)}</strong></p>
+      <p>Status: <span class="status-badge status-${order.status}">${order.status.replace('_',' ')}</span></p>
+      <hr>
+      <h3>Send Payment</h3>
+      <p>Please send the total above using one of the seller's accepted methods below, and <strong>reference order #${order.id}</strong> in the payment note.</p>
+      ${paymentInstructions}
+      <p>Your order will remain "Awaiting Payment" until the seller confirms they've received your payment, then they'll mark it Paid/Shipped. Check <a href="/account.html">My Orders</a> for status updates.</p>
+    </div>
+  `;
+  document.getElementById('purchase-panel').scrollIntoView({ behavior: 'smooth' });
+}
+
+(async function init() {
+  const header = await renderHeader();
+  currentUser = header.user;
+  await renderFooter();
+
+  if (!listingId) {
+    document.getElementById('listing-content').innerHTML = '<p>No listing specified.</p>';
+    return;
+  }
+
+  try {
+    const data = await api.get(`/api/listings/${listingId}`);
+    listing = data.listing;
+    renderListing();
+    renderPurchaseControls();
+  } catch (e) {
+    document.getElementById('listing-content').innerHTML = `<p>Listing not found.</p>`;
+  }
+})();
+</script>
+</body>
+</html>

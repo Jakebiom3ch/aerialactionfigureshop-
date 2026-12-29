@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Seller Orders - AerialActionFigureShop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main class="page-wrap">
+  <div class="container">
+    <h1>Seller Orders</h1>
+    <div style="overflow-x:auto;">
+      <table class="data-table" id="orders-table">
+        <thead>
+          <tr>
+            <th>Order #</th>
+            <th>Buyer</th>
+            <th>Listing</th>
+            <th>Qty</th>
+            <th>Total</th>
+            <th>Shipping Address</th>
+            <th>Buyer Payment</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="orders-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer" id="site-footer"></footer>
+
+<script src="/js/api.js"></script>
+<script>
+const STATUSES = ['awaiting_payment', 'paid', 'shipped', 'cancelled'];
+
+function addressHtml(addr) {
+  if (!addr) return '';
+  return `${escapeHtml(addr.full_name)}<br>${escapeHtml(addr.line1)}${addr.line2 ? ', ' + escapeHtml(addr.line2) : ''}<br>${escapeHtml(addr.city)}, ${escapeHtml(addr.state)} ${escapeHtml(addr.zip)}<br>${escapeHtml(addr.country)}${addr.phone ? '<br>' + escapeHtml(addr.phone) : ''}`;
+}
+
+async function loadOrders() {
+  const { orders } = await api.get('/api/orders');
+  const tbody = document.getElementById('orders-tbody');
+
+  if (orders.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="8">No orders yet.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = orders.map(o => `
+    <tr>
+      <td>#${o.id}</td>
+      <td>${escapeHtml(o.buyer_username)}</td>
+      <td>${escapeHtml(o.listing_title)}</td>
+      <td>${o.quantity}</td>
+      <td>${formatPrice(o.total_cents)}</td>
+      <td>${addressHtml(o.shipping_address)}</td>
+      <td>${escapeHtml(o.buyer_payment_type || '')}: ${escapeHtml(o.buyer_payment_handle || '')}</td>
+      <td>
+        <select data-id="${o.id}" class="status-select">
+          ${STATUSES.map(s => `<option value="${s}" ${s === o.status ? 'selected' : ''}>${s.replace('_',' ')}</option>`).join('')}
+        </select>
+      </td>
+    </tr>
+  `).join('');
+
+  tbody.querySelectorAll('.status-select').forEach(select => {
+    select.addEventListener('change', async () => {
+      try {
+        await api.patch(`/api/orders/${select.dataset.id}`, { status: select.value });
+        loadOrders();
+      } catch (err) {
+        alert(err.message);
+        loadOrders();
+      }
+    });
+  });
+}
+
+(async function init() {
+  const header = await renderHeader();
+  await renderFooter();
+
+  if (!header.user) {
+    window.location.href = '/login.html?redirect=/seller-orders.html';
+    return;
+  }
+  if (!header.user.is_seller) {
+    window.location.href = '/index.html';
+    return;
+  }
+
+  await loadOrders();
+})();
+</script>
+</body>
+</html>

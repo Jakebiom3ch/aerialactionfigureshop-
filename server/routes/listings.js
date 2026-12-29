@@ -3,17 +3,27 @@ const fs = require('fs');
 const path = require('path');
 const db = require('../db');
 const { requireAuth, requireSeller } = require('../middleware/auth');
-const { upload, UPLOAD_DIR, resolveImagePath } = require('../upload');
+const { upload, UPLOAD_DIR, resolveImagePaths } = require('../upload');
 
 const router = express.Router();
 
+const MAX_IMAGES = 4;
 const EXTERNAL_PLATFORMS = ['ebay', 'mercari', 'whatnot'];
 
 function isRemoteUrl(value) {
   return typeof value === 'string' && /^https?:\/\//i.test(value);
 }
 
-function toPublicListing(row) {
+function imageUrlFromPath(p) {
+  if (!p) return null;
+  return isRemoteUrl(p) ? p : `/uploads/${p}`;
+}
+
+// `images` is this listing's rows from listing_images, already ordered by position.
+function toPublicListing(row, images) {
+  const imgs = (images || []).map((img) => ({ id: img.id, url: imageUrlFromPath(img.image_path) }));
+  const primaryUrl = imgs.length > 0 ? imgs[0].url : imageUrlFromPath(row.image_path);
+
   return {
     id: row.id,
     seller_id: row.seller_id,
@@ -24,13 +34,29 @@ function toPublicListing(row) {
     price_cents: row.price_cents,
     quantity: row.quantity,
     image_path: row.image_path,
-    image_url: row.image_path ? (isRemoteUrl(row.image_path) ? row.image_path : `/uploads/${row.image_path}`) : null,
+    image_url: primaryUrl,
+    images: imgs,
     is_active: !!row.is_active,
     sold: row.quantity <= 0,
     external_platform: row.external_platform || null,
     external_listing_url: row.external_listing_url || null,
     created_at: row.created_at,
   };
+}
+
+async function fetchImagesForListingIds(listingIds) {
+  const map = new Map();
+  if (listingIds.length === 0) return map;
+  const placeholders = listingIds.map(() => '?').join(',');
+  const result = await db.execute({
+    sql: `SELECT * FROM listing_images WHERE listing_id IN (${placeholders}) ORDER BY listing_id, position, id`,
+    args: listingIds,
+  });
+  for (const row of result.rows) {
+    if (!map.has(row.listing_id)) map.set(row.listing_id, []);
+    map.get(row.listing_id).push(row);
+  }
+  return map;
 }
 
 function parseExternalListing(body) {
@@ -96,7 +122,8 @@ router.get('/', async (req, res) => {
     nextCursor = extra.id;
   }
 
-  res.json({ items: rows.map(toPublicListing), nextCursor });
+  const imagesByListing = await fetchImagesForListingIds(rows.map((r) => r.id));
+  res.json({ items: rows.map((row) => toPublicListing(row, imagesByListing.get(row.id))), nextCursor });
 });
 
 router.get('/:id', async (req, res) => {
@@ -104,13 +131,27 @@ router.get('/:id', async (req, res) => {
   const result = await db.execute({ sql: `${LISTING_SELECT} WHERE listings.id = ?`, args: [id] });
   const row = result.rows[0];
   if (!row) return res.status(404).json({ error: 'Listing not found' });
-  res.json({ listing: toPublicListing(row) });
+  const imagesByListing = await fetchImagesForListingIds([id]);
+  res.json({ listing: toPublicListing(row, imagesByListing.get(id)) });
+});
+
+// Seller-only: all of the current seller's own listings (active, inactive, sold — everything), for a management view.
+router.get('/mine/all', requireAuth, requireSeller, async (req, res) => {
+  const result = await db.execute({
+    sql: `${LISTING_SELECT} WHERE listings.seller_id = ? ORDER BY listings.id DESC`,
+    args: [req.user.id],
+  });
+  const imagesByListing = await fetchImagesForListingIds(result.rows.map((r) => r.id));
+  res.json({ items: result.rows.map((row) => toPublicListing(row, imagesByListing.get(row.id))) });
 });
 
 router.post('/', requireAuth, requireSeller, (req, res, next) => {
-  upload.single('image')(req, res, async (err) => {
+  upload.array('images', MAX_IMAGES)(req, res, async (err) => {
     try {
-      if (err) return res.status(400).json({ error: err.message });
+      if (err) {
+        const message = err.code === 'LIMIT_UNEXPECTED_FILE' ? `You can upload at most ${MAX_IMAGES} images` : err.message;
+        return res.status(400).json({ error: message });
+      }
 
       const { title, wrestler_name, description, price_cents, quantity } = req.body || {};
 
@@ -132,7 +173,7 @@ router.post('/', requireAuth, requireSeller, (req, res, next) => {
       const external = parseExternalListing(req.body || {});
       if (external.error) return res.status(400).json({ error: external.error });
 
-      const imagePath = await resolveImagePath(req);
+      const imagePaths = await resolveImagePaths(req);
 
       const info = await db.execute({
         sql: `INSERT INTO listings (seller_id, title, wrestler_name, description, price_cents, quantity, image_path, is_active, external_platform, external_listing_url, created_at)
@@ -144,18 +185,25 @@ router.post('/', requireAuth, requireSeller, (req, res, next) => {
           (description || '').trim(),
           priceCents,
           qty,
-          imagePath,
+          imagePaths[0] || null,
           external.platform,
           external.url,
           new Date().toISOString(),
         ],
       });
 
-      const rowResult = await db.execute({
-        sql: `${LISTING_SELECT} WHERE listings.id = ?`,
-        args: [info.lastInsertRowid],
-      });
-      res.status(201).json({ listing: toPublicListing(rowResult.rows[0]) });
+      const listingId = Number(info.lastInsertRowid);
+      const now = new Date().toISOString();
+      for (let i = 0; i < imagePaths.length; i++) {
+        await db.execute({
+          sql: `INSERT INTO listing_images (listing_id, image_path, position, created_at) VALUES (?, ?, ?, ?)`,
+          args: [listingId, imagePaths[i], i, now],
+        });
+      }
+
+      const rowResult = await db.execute({ sql: `${LISTING_SELECT} WHERE listings.id = ?`, args: [listingId] });
+      const imagesByListing = await fetchImagesForListingIds([listingId]);
+      res.status(201).json({ listing: toPublicListing(rowResult.rows[0], imagesByListing.get(listingId)) });
     } catch (e) {
       next(e);
     }
@@ -217,7 +265,81 @@ router.patch('/:id', requireAuth, requireSeller, async (req, res) => {
   await db.execute({ sql: `UPDATE listings SET ${setClause} WHERE id = ?`, args: [...values, id] });
 
   const rowResult = await db.execute({ sql: `${LISTING_SELECT} WHERE listings.id = ?`, args: [id] });
-  res.json({ listing: toPublicListing(rowResult.rows[0]) });
+  const imagesByListing = await fetchImagesForListingIds([id]);
+  res.json({ listing: toPublicListing(rowResult.rows[0], imagesByListing.get(id)) });
+});
+
+// Add 1-N more images to an existing listing (up to MAX_IMAGES total across what it already has).
+router.post('/:id/images', requireAuth, requireSeller, (req, res, next) => {
+  upload.array('images', MAX_IMAGES)(req, res, async (err) => {
+    try {
+      if (err) {
+        const message = err.code === 'LIMIT_UNEXPECTED_FILE' ? `You can upload at most ${MAX_IMAGES} images at once` : err.message;
+        return res.status(400).json({ error: message });
+      }
+
+      const id = Number(req.params.id);
+      const listingResult = await db.execute({ sql: 'SELECT * FROM listings WHERE id = ?', args: [id] });
+      const listing = listingResult.rows[0];
+      if (!listing) return res.status(404).json({ error: 'Listing not found' });
+      if (listing.seller_id !== req.user.id) return res.status(403).json({ error: 'Not your listing' });
+
+      const existingCountResult = await db.execute({
+        sql: 'SELECT COUNT(*) AS c, COALESCE(MAX(position), -1) AS maxpos FROM listing_images WHERE listing_id = ?',
+        args: [id],
+      });
+      const existingCount = Number(existingCountResult.rows[0].c);
+      let nextPosition = Number(existingCountResult.rows[0].maxpos) + 1;
+
+      const files = req.files || [];
+      if (existingCount + files.length > MAX_IMAGES) {
+        return res.status(400).json({ error: `This listing can have at most ${MAX_IMAGES} images (it already has ${existingCount})` });
+      }
+
+      const imagePaths = await resolveImagePaths(req);
+      const now = new Date().toISOString();
+      for (const imagePath of imagePaths) {
+        await db.execute({
+          sql: `INSERT INTO listing_images (listing_id, image_path, position, created_at) VALUES (?, ?, ?, ?)`,
+          args: [id, imagePath, nextPosition, now],
+        });
+        nextPosition++;
+      }
+
+      const rowResult = await db.execute({ sql: `${LISTING_SELECT} WHERE listings.id = ?`, args: [id] });
+      const imagesByListing = await fetchImagesForListingIds([id]);
+      res.status(201).json({ listing: toPublicListing(rowResult.rows[0], imagesByListing.get(id)) });
+    } catch (e) {
+      next(e);
+    }
+  });
+});
+
+router.delete('/:id/images/:imageId', requireAuth, requireSeller, async (req, res) => {
+  const id = Number(req.params.id);
+  const imageId = Number(req.params.imageId);
+
+  const listingResult = await db.execute({ sql: 'SELECT * FROM listings WHERE id = ?', args: [id] });
+  const listing = listingResult.rows[0];
+  if (!listing) return res.status(404).json({ error: 'Listing not found' });
+  if (listing.seller_id !== req.user.id) return res.status(403).json({ error: 'Not your listing' });
+
+  const imageResult = await db.execute({
+    sql: 'SELECT * FROM listing_images WHERE id = ? AND listing_id = ?',
+    args: [imageId, id],
+  });
+  const image = imageResult.rows[0];
+  if (!image) return res.status(404).json({ error: 'Image not found on this listing' });
+
+  await db.execute({ sql: 'DELETE FROM listing_images WHERE id = ?', args: [imageId] });
+
+  if (image.image_path && !isRemoteUrl(image.image_path)) {
+    fs.unlink(path.join(UPLOAD_DIR, image.image_path), () => {});
+  }
+
+  const rowResult = await db.execute({ sql: `${LISTING_SELECT} WHERE listings.id = ?`, args: [id] });
+  const imagesByListing = await fetchImagesForListingIds([id]);
+  res.json({ listing: toPublicListing(rowResult.rows[0], imagesByListing.get(id)) });
 });
 
 router.delete('/:id', requireAuth, requireSeller, async (req, res) => {
@@ -237,11 +359,17 @@ router.delete('/:id', requireAuth, requireSeller, async (req, res) => {
     });
   }
 
-  await db.execute({ sql: 'DELETE FROM listings WHERE id = ?', args: [id] });
+  const imagesResult = await db.execute({ sql: 'SELECT image_path FROM listing_images WHERE listing_id = ?', args: [id] });
 
+  await db.execute({ sql: 'DELETE FROM listings WHERE id = ?', args: [id] }); // cascades to listing_images
+
+  for (const img of imagesResult.rows) {
+    if (img.image_path && !isRemoteUrl(img.image_path)) {
+      fs.unlink(path.join(UPLOAD_DIR, img.image_path), () => {});
+    }
+  }
   if (listing.image_path && !isRemoteUrl(listing.image_path)) {
-    const filePath = path.join(UPLOAD_DIR, listing.image_path);
-    fs.unlink(filePath, () => {});
+    fs.unlink(path.join(UPLOAD_DIR, listing.image_path), () => {});
   }
 
   res.json({ ok: true });

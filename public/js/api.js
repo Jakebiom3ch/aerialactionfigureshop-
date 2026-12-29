@@ -79,6 +79,7 @@ async function renderHeader() {
   const navLinks = [];
   navLinks.push('<a href="/index.html">Home</a>');
   if (isSeller) navLinks.push('<a href="/new-listing.html">New Listing</a>');
+  if (isSeller) navLinks.push('<a href="/manage-listings.html">My Listings</a>');
   if (user) navLinks.push('<a href="/account.html">My Orders</a>');
   if (isSeller) navLinks.push('<a href="/seller-orders.html">Seller Orders</a>');
   if (user) navLinks.push('<a href="/account.html">Account</a>');

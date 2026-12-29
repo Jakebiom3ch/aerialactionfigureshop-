@@ -18,8 +18,9 @@
     <div class="form-card wide">
       <h2>Create New Listing</h2>
       <form id="listing-form">
-        <label>Image (jpeg/png/webp, max 5MB)</label>
-        <input type="file" id="image" accept="image/jpeg,image/png,image/webp" required>
+        <label>Images (up to 4, jpeg/png/webp, max 5MB each &mdash; first one becomes the main photo)</label>
+        <input type="file" id="images" accept="image/jpeg,image/png,image/webp" multiple>
+        <div id="image-count-hint" style="font-size:0.8rem;color:var(--color-gray-light);margin-top:4px;"></div>
 
         <label>Title</label>
         <input type="text" id="title" required>
@@ -76,6 +77,12 @@
   }
 })();
 
+document.getElementById('images').addEventListener('change', (e) => {
+  const count = e.target.files.length;
+  const hint = document.getElementById('image-count-hint');
+  hint.textContent = count > 4 ? `${count} selected — only the first 4 will be allowed, please reselect.` : (count ? `${count} image${count > 1 ? 's' : ''} selected` : '');
+});
+
 document.getElementById('listing-form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const errorEl = document.getElementById('form-error');
@@ -85,7 +92,12 @@ document.getElementById('listing-form').addEventListener('submit', async (e) => 
 
   const priceDollars = parseFloat(document.getElementById('price').value);
   const priceCents = Math.round(priceDollars * 100);
-  const imageFile = document.getElementById('image').files[0];
+  const imageFiles = Array.from(document.getElementById('images').files);
+
+  if (imageFiles.length > 4) {
+    errorEl.innerHTML = '<div class="error-msg">You can upload at most 4 images.</div>';
+    return;
+  }
 
   const formData = new FormData();
   formData.append('title', document.getElementById('title').value.trim());
@@ -97,7 +109,7 @@ document.getElementById('listing-form').addEventListener('submit', async (e) => 
   const extUrl = document.getElementById('external_listing_url').value.trim();
   if (extPlatform) formData.append('external_platform', extPlatform);
   if (extUrl) formData.append('external_listing_url', extUrl);
-  if (imageFile) formData.append('image', imageFile);
+  imageFiles.forEach((file) => formData.append('images', file));
 
   try {
     const result = await api.post('/api/listings', formData);

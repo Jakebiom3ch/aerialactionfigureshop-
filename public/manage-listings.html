@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My Listings - AerialActionFigureShop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main class="page-wrap">
+  <div class="container">
+    <h1>My Listings</h1>
+    <div style="overflow-x:auto;">
+      <table class="data-table" id="listings-table">
+        <thead>
+          <tr>
+            <th>Photo</th>
+            <th>Title</th>
+            <th>Wrestler</th>
+            <th>Price</th>
+            <th>Qty</th>
+            <th>Status</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="listings-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer" id="site-footer"></footer>
+
+<script src="/js/api.js"></script>
+<script>
+function statusLabel(item) {
+  if (item.sold) return '<span class="status-badge status-cancelled">Sold Out</span>';
+  if (!item.is_active) return '<span class="status-badge status-awaiting_payment">Inactive</span>';
+  return '<span class="status-badge status-shipped">Active</span>';
+}
+
+async function loadListings() {
+  const { items } = await api.get('/api/listings/mine/all');
+  const tbody = document.getElementById('listings-tbody');
+
+  if (items.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7">No listings yet. <a href="/new-listing.html">Create one</a>.</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = items.map(item => `
+    <tr>
+      <td>${item.image_url ? `<img src="${escapeHtml(item.image_url)}" alt="" style="width:50px;height:50px;object-fit:cover;border-radius:4px;">` : ''}</td>
+      <td>${escapeHtml(item.title)}</td>
+      <td>${escapeHtml(item.wrestler_name)}</td>
+      <td>${formatPrice(item.price_cents)}</td>
+      <td>${item.quantity}</td>
+      <td>${statusLabel(item)}</td>
+      <td>
+        <a class="small-btn" href="/edit-listing.html?id=${item.id}">Edit</a>
+        <button class="small-btn delete-btn" data-id="${item.id}">Delete</button>
+      </td>
+    </tr>
+  `).join('');
+
+  tbody.querySelectorAll('.delete-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Delete this listing? This cannot be undone.')) return;
+      try {
+        await api.delete(`/api/listings/${btn.dataset.id}`);
+        loadListings();
+      } catch (err) {
+        alert(err.message);
+      }
+    });
+  });
+}
+
+(async function init() {
+  const header = await renderHeader();
+  await renderFooter();
+
+  if (!header.user) {
+    window.location.href = '/login.html?redirect=/manage-listings.html';
+    return;
+  }
+  if (!header.user.is_seller) {
+    window.location.href = '/index.html';
+    return;
+  }
+
+  await loadListings();
+})();
+</script>
+</body>
+</html>

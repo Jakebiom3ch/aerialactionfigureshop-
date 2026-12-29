@@ -76,4 +76,17 @@ async function resolveImagePath(req) {
   return req.file.filename;
 }
 
-module.exports = { upload, UPLOAD_DIR, CLOUDINARY_ENABLED, resolveImagePath };
+// Given a req that has already passed through `upload.array(fieldName, N)`,
+// resolves to an array of values (in upload order) to store per-image —
+// same Cloudinary-URL-or-local-filename logic as resolveImagePath, for each file.
+async function resolveImagePaths(req) {
+  const files = req.files || [];
+  if (files.length === 0) return [];
+  if (CLOUDINARY_ENABLED) {
+    const results = await Promise.all(files.map((file) => uploadBufferToCloudinary(file.buffer)));
+    return results.map((r) => r.secure_url);
+  }
+  return files.map((file) => file.filename);
+}
+
+module.exports = { upload, UPLOAD_DIR, CLOUDINARY_ENABLED, resolveImagePath, resolveImagePaths };

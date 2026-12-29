@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edit Listing - AerialActionFigureShop</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="icon" type="image/png" sizes="32x32" href="/images/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/images/favicon-180.png">
+<link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+<header class="site-header" id="site-header"></header>
+
+<main class="page-wrap">
+  <div class="container">
+    <div class="form-card wide">
+      <h2>Edit Listing</h2>
+
+      <div id="current-images"></div>
+      <div id="image-error"></div>
+
+      <form id="add-images-form" style="margin-top:14px;">
+        <label>Add more images (up to 4 total)</label>
+        <input type="file" id="new-images" accept="image/jpeg,image/png,image/webp" multiple>
+        <div style="margin-top:10px;"><button class="btn btn-outline" type="submit">Upload</button></div>
+      </form>
+
+      <hr style="margin:24px 0;">
+
+      <form id="listing-form">
+        <label>Title</label>
+        <input type="text" id="title" required>
+
+        <label>Wrestler Name</label>
+        <input type="text" id="wrestler_name" required>
+
+        <label>Description</label>
+        <textarea id="description"></textarea>
+
+        <div class="inline-row">
+          <div style="flex:1;"><label>Price (USD)</label><input type="number" id="price" min="0.01" step="0.01" required></div>
+          <div style="flex:1;"><label>Quantity</label><input type="number" id="quantity" min="0" step="1" required></div>
+        </div>
+
+        <label class="inline-row" style="font-weight:400;"><input type="checkbox" id="is_active" style="width:auto;"> Active (visible in the feed)</label>
+
+        <label>Also listed on (optional)</label>
+        <div class="inline-row">
+          <div style="flex:1;">
+            <select id="external_platform">
+              <option value="">None</option>
+              <option value="ebay">eBay</option>
+              <option value="mercari">Mercari</option>
+              <option value="whatnot">Whatnot</option>
+            </select>
+          </div>
+          <div style="flex:2;">
+            <input type="url" id="external_listing_url" placeholder="https://www.ebay.com/itm/...">
+          </div>
+        </div>
+
+        <div style="margin-top:18px;">
+          <button class="btn" type="submit">Save Changes</button>
+          <a class="btn btn-outline" href="/manage-listings.html">Back to My Listings</a>
+        </div>
+        <div id="form-error"></div>
+        <div id="form-success"></div>
+      </form>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer" id="site-footer"></footer>
+
+<script src="/js/api.js"></script>
+<script>
+const params = new URLSearchParams(window.location.search);
+const listingId = params.get('id');
+let listing = null;
+
+function renderImages() {
+  const el = document.getElementById('current-images');
+  const images = listing.images || [];
+  if (images.length === 0) {
+    el.innerHTML = '<p>No images yet.</p>';
+    return;
+  }
+  el.innerHTML = `
+    <label>Current Images (${images.length}/4)</label>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+      ${images.map(img => `
+        <div style="position:relative;">
+          <img src="${escapeHtml(img.url)}" style="width:90px;height:90px;object-fit:cover;border-radius:6px;border:2px solid var(--color-dark);">
+          <button type="button" class="small-btn remove-image-btn" data-id="${img.id}" style="position:absolute;top:-8px;right:-8px;border-radius:50%;padding:2px 7px;">&times;</button>
+        </div>
+      `).join('')}
+    </div>
+  `;
+
+  el.querySelectorAll('.remove-image-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      if (!confirm('Remove this image?')) return;
+      const errorEl = document.getElementById('image-error');
+      errorEl.innerHTML = '';
+      try {
+        const result = await api.delete(`/api/listings/${listingId}/images/${btn.dataset.id}`);
+        listing = result.listing;
+        renderImages();
+      } catch (err) {
+        errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+      }
+    });
+  });
+}
+
+function fillForm() {
+  document.getElementById('title').value = listing.title;
+  document.getElementById('wrestler_name').value = listing.wrestler_name;
+  document.getElementById('description').value = listing.description || '';
+  document.getElementById('price').value = (listing.price_cents / 100).toFixed(2);
+  document.getElementById('quantity').value = listing.quantity;
+  document.getElementById('is_active').checked = listing.is_active;
+  document.getElementById('external_platform').value = listing.external_platform || '';
+  document.getElementById('external_listing_url').value = listing.external_listing_url || '';
+}
+
+document.getElementById('add-images-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('image-error');
+  errorEl.innerHTML = '';
+
+  const files = Array.from(document.getElementById('new-images').files);
+  if (files.length === 0) return;
+
+  const formData = new FormData();
+  files.forEach(f => formData.append('images', f));
+
+  try {
+    const result = await api.post(`/api/listings/${listingId}/images`, formData);
+    listing = result.listing;
+    renderImages();
+    document.getElementById('new-images').value = '';
+  } catch (err) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
+});
+
+document.getElementById('listing-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const errorEl = document.getElementById('form-error');
+  const successEl = document.getElementById('form-success');
+  errorEl.innerHTML = '';
+  successEl.innerHTML = '';
+
+  const priceDollars = parseFloat(document.getElementById('price').value);
+  const payload = {
+    title: document.getElementById('title').value.trim(),
+    wrestler_name: document.getElementById('wrestler_name').value.trim(),
+    description: document.getElementById('description').value.trim(),
+    price_cents: Math.round(priceDollars * 100),
+    quantity: Number(document.getElementById('quantity').value),
+    is_active: document.getElementById('is_active').checked,
+    external_platform: document.getElementById('external_platform').value,
+    external_listing_url: document.getElementById('external_listing_url').value.trim(),
+  };
+
+  try {
+    const result = await api.patch(`/api/listings/${listingId}`, payload);
+    listing = result.listing;
+    successEl.innerHTML = '<div class="success-msg">Saved.</div>';
+  } catch (err) {
+    errorEl.innerHTML = `<div class="error-msg">${escapeHtml(err.message)}</div>`;
+  }
+});
+
+(async function init() {
+  const header = await renderHeader();
+  await renderFooter();
+
+  if (!header.user) {
+    window.location.href = `/login.html?redirect=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+    return;
+  }
+  if (!header.user.is_seller) {
+    window.location.href = '/index.html';
+    return;
+  }
+  if (!listingId) {
+    document.querySelector('.form-card').innerHTML = '<p>No listing specified.</p>';
+    return;
+  }
+
+  try {
+    const result = await api.get(`/api/listings/${listingId}`);
+    listing = result.listing;
+    if (listing.seller_id !== header.user.id) {
+      document.querySelector('.form-card').innerHTML = '<p>Not your listing.</p>';
+      return;
+    }
+    renderImages();
+    fillForm();
+  } catch (e) {
+    document.querySelector('.form-card').innerHTML = '<p>Listing not found.</p>';
+  }
+})();
+</script>
+</body>
+</html>

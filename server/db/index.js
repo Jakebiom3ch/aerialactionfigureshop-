@@ -153,6 +153,31 @@ async function migrate() {
   if (!(await columnExists('listings', 'external_listing_url'))) {
     await db.execute(`ALTER TABLE listings ADD COLUMN external_listing_url TEXT`);
   }
+
+  await db.execute(`
+    CREATE TABLE IF NOT EXISTS listing_images (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      listing_id INTEGER NOT NULL REFERENCES listings(id) ON DELETE CASCADE,
+      image_path TEXT NOT NULL,
+      position INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL
+    )
+  `);
+
+  // Backfill: any listing that still only has the old single image_path and
+  // has no rows in listing_images yet gets that image migrated in as position 0.
+  const unmigratedResult = await db.execute(`
+    SELECT listings.id, listings.image_path, listings.created_at
+    FROM listings
+    LEFT JOIN listing_images ON listing_images.listing_id = listings.id
+    WHERE listings.image_path IS NOT NULL AND listing_images.id IS NULL
+  `);
+  for (const row of unmigratedResult.rows) {
+    await db.execute({
+      sql: `INSERT INTO listing_images (listing_id, image_path, position, created_at) VALUES (?, ?, 0, ?)`,
+      args: [row.id, row.image_path, row.created_at],
+    });
+  }
 }
 
 async function seedIfNeeded() {

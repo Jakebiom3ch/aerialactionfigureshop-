@@ -93,23 +93,44 @@ const LISTING_SELECT = `
   JOIN users ON users.id = listings.seller_id
 `;
 
+// Available listings first (highest price to lowest), then sold-out ones (also highest to lowest).
+const SOLD_EXPR = 'CASE WHEN listings.quantity <= 0 THEN 1 ELSE 0 END';
+const FEED_ORDER_BY = `ORDER BY ${SOLD_EXPR} ASC, listings.price_cents DESC, listings.id DESC`;
+
+function parseFeedCursor(raw) {
+  if (!raw) return null;
+  const parts = String(raw).split(':');
+  if (parts.length !== 3) return null;
+  const sold = parseInt(parts[0], 10);
+  const price = parseInt(parts[1], 10);
+  const id = parseInt(parts[2], 10);
+  if (![sold, price, id].every(Number.isFinite)) return null;
+  return { sold, price, id };
+}
+
 router.get('/', async (req, res) => {
   let limit = parseInt(req.query.limit, 10);
   if (!Number.isFinite(limit) || limit <= 0) limit = 12;
   limit = Math.min(limit, 50);
 
-  const cursor = req.query.cursor ? parseInt(req.query.cursor, 10) : null;
+  const cursor = parseFeedCursor(req.query.cursor);
 
   let rows;
-  if (cursor && Number.isFinite(cursor)) {
+  if (cursor) {
     const result = await db.execute({
-      sql: `${LISTING_SELECT} WHERE listings.id < ? AND listings.is_active = 1 ORDER BY listings.id DESC LIMIT ?`,
-      args: [cursor, limit + 1],
+      sql: `${LISTING_SELECT}
+            WHERE listings.is_active = 1 AND (
+              ${SOLD_EXPR} > ?
+              OR (${SOLD_EXPR} = ? AND listings.price_cents < ?)
+              OR (${SOLD_EXPR} = ? AND listings.price_cents = ? AND listings.id < ?)
+            )
+            ${FEED_ORDER_BY} LIMIT ?`,
+      args: [cursor.sold, cursor.sold, cursor.price, cursor.sold, cursor.price, cursor.id, limit + 1],
     });
     rows = result.rows;
   } else {
     const result = await db.execute({
-      sql: `${LISTING_SELECT} WHERE listings.is_active = 1 ORDER BY listings.id DESC LIMIT ?`,
+      sql: `${LISTING_SELECT} WHERE listings.is_active = 1 ${FEED_ORDER_BY} LIMIT ?`,
       args: [limit + 1],
     });
     rows = result.rows;
@@ -118,8 +139,9 @@ router.get('/', async (req, res) => {
   rows = rows.slice();
   let nextCursor = null;
   if (rows.length > limit) {
-    const extra = rows.pop();
-    nextCursor = extra.id;
+    rows.pop(); // lookahead row only used to detect "is there a next page" — not shown, not used for the cursor
+    const last = rows[rows.length - 1];
+    nextCursor = `${last.quantity <= 0 ? 1 : 0}:${last.price_cents}:${last.id}`;
   }
 
   const imagesByListing = await fetchImagesForListingIds(rows.map((r) => r.id));

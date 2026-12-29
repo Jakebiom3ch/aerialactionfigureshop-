@@ -168,11 +168,14 @@ function renderConfirmation(result) {
   document.getElementById('purchase-panel').innerHTML = `
     <div class="form-card wide">
       <h2>Order #${order.id} Placed!</h2>
-      <p>Total due: <strong>${formatPrice(order.total_cents)}</strong></p>
+      <div class="order-notice">
+        Thank you for your order! Your item is reserved. Please contact the seller within <strong>2 hours</strong> to confirm payment and finalize your order &mdash; orders not confirmed within that window may be cancelled for non-payment.
+      </div>
+      <p style="margin-top:14px;">Total due: <strong>${formatPrice(order.total_cents)}</strong></p>
       <p>Status: <span class="status-badge status-${order.status}">${order.status.replace('_',' ')}</span></p>
       <hr>
       <h3>Send Payment</h3>
-      <p>Please send the total above using one of the seller's accepted methods below, and <strong>reference order #${order.id}</strong> in the payment note.</p>
+      <p>Send the total above using one of the seller's accepted methods below, and <strong>reference order #${order.id}</strong> in the payment note.</p>
       ${paymentInstructions}
       <p>Your order will remain "Awaiting Payment" until the seller confirms they've received your payment, then they'll mark it Paid/Shipped. Check <a href="/account.html">My Orders</a> for status updates.</p>
     </div>
